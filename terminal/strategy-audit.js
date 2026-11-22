@@ -15,7 +15,9 @@ function overview({accounts,classicPaper,classicLive,independentEngine,state,sch
    const book=live||classic||engine?.get(a),view=live?classicLive.view(a):classic?classicPaper.view(a):engine?.view(a,state(a.id));
    const orders=book?.orders,runtime=scheduler.status(a.id),st=state(a.id)||{};
    return {id:a.id,name:a.name,strategy:view?.strategyLabel||(classic?"classic":a.strategyType),mode:a.tradeMode==="simulation"?"Paper":"Live",
-    running:!!book?.running,position:!!book?.position,pending:!!book?.pending,tradeCount:book?.trades?.length??0,
+    running:!!book?.running,position:!!(book?.position||view?.position),side:view?.position?.side||book?.position?.side||(book?.position?book.settings?.side:null),
+    positionKnown:view?.native?!!view.updatedAt:!!book,unmanagedPosition:!!view?.unmanagedPosition,
+    pending:!!book?.pending,tradeCount:book?.trades?.length??0,
     activeOrders:orders?orders.filter(o=>o.status==="SUBMITTED").length:book?.pending?1:0,
     submitted24h:orders?orders.filter(o=>o.submittedAt>=now-86400000).length:null,
     realized:book?.realized??(book?.trades?.every(t=>t.netPnl!==null)?book.trades.reduce((n,t)=>n+t.netPnl,0):null),

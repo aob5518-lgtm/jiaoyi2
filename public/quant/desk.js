@@ -639,7 +639,11 @@
    const tr=node("tr"),account=node("td"),link=node("button",row.name,"text-button");
    link.onclick=()=>selectAccount(row.id);account.append(link,node("small",names[row.strategy]||row.strategy));
    const run=node("td"),tag=node("span");trade.badge(tag,row.running?"运行中":"已暂停",row.running?"ok":"neutral");run.append(tag);
-   const held=node("td",(row.position?"有持仓":"空仓")+" / "+(row.activeOrders??0)+" 笔"),counts=node("td",(row.tradeCount??0)+" 笔 / "+(row.submitted24h??"—")+" 笔");
+   const held=node("td"),holding=node("span");
+   const side=row.side?trade.side(row.side):null;
+   trade.badge(holding,row.positionKnown===false?"待同步":row.position?(side?.text||"有持仓"):"空仓",row.positionKnown===false?"warning":side?.tone||"flat");
+   held.append(holding,node("small",(row.unmanagedPosition?"未纳入策略 · ":"")+(row.activeOrders??0)+" 笔活动委托"));
+   const counts=node("td",(row.tradeCount??0)+" 笔 / "+(row.submitted24h??"—")+" 笔");
    counts.title="已结算交易数 / 最近 24 小时新提交委托数；— 表示账本没有独立委托流水";
    tr.append(account,run,held,counts,node("td",time(row.lastCheckAt)),node("td",row.reason));return tr;
   });body.replaceChildren(...nodes);
