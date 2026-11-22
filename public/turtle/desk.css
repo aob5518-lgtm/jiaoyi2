@@ -46,3 +46,4 @@ body.collapsed{grid-template-columns:minmax(0,1fr)}body.collapsed #rail{display:
  .metrics small{display:none}
  #parameters input,#parameters select,#create input,#create select{font-size:16px}
 }
+ .valuation-notice{padding:12px 16px;border:1px solid #745521;border-radius:10px;background:#2c2518;color:#f0ca80;line-height:1.6}

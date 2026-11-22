@@ -7,9 +7,7 @@ const HOUR = 3600000;
 const MAX_AGE = 12000;
 
 async function request(url) {
- const response = await fetch(url,{signal:AbortSignal.timeout(8000)});
- if (!response.ok) throw Error("Binance 原生行情 HTTP "+response.status+" "+new URL(url).pathname);
- return response.json();
+ return require("../../terminal/read-budget").json(url,{},8000,fetch,"Binance 原生行情");
 }
 function depth(raw) {
  const levels = (values,sign) => {

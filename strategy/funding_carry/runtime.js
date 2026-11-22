@@ -3,7 +3,7 @@
 const fs=require("node:fs"), path=require("node:path");
 const C=require("./config"), B=require("./book"), M=require("./market");
 
-function create({directory,now=Date.now,provider=M.create(undefined,now),leverageRules}) {
+function create({directory,now=Date.now,provider=M.create(undefined,now),leverageRules,readTimeoutMs=12000}) {
  const filename=path.join(directory,"funding_carry_paper.json");
  const market=new Map(), errors=new Map(), busy=new Set();
  let books={}, failed=false;
@@ -45,7 +45,7 @@ function create({directory,now=Date.now,provider=M.create(undefined,now),leverag
  async function refresh(a) {
   const book=get(a), config=book?.position?.config||C.normalize(a[C.configKey]);
   try {
-   const [raw,leverageSpec]=await Promise.all([provider.load(a),config.leverage>1&&leverageRules?leverageRules(a):undefined]);
+   const [raw,leverageSpec]=await require("../../terminal/read-budget").within(()=>Promise.all([provider.load(a),config.leverage>1&&leverageRules?leverageRules(a):undefined]),readTimeoutMs,"对冲行情读取");
    const data={...raw,leverageSpec};
    M.validate(data,a,now());
    market.set(a.id,data);

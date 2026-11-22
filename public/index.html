@@ -5,7 +5,7 @@
 <title>JUST AGENT · 交易工作台</title>
 <link rel="stylesheet" href="/hypothesis/workbench.css?v=core2">
 <link rel="stylesheet" href="/quant/desk.css?v=ops1">
-<link rel="stylesheet" href="/quant/production.css?v=strategy2">
+<link rel="stylesheet" href="/quant/production.css?v=health1">
 <link rel="stylesheet" href="/quant/dialogs.css?v=2">
 <link rel="stylesheet" href="/quant/trade-labels.css?v=1">
 </head>
@@ -50,9 +50,10 @@
  </div>
  <p id="deskStarterHint" role="status">正在同步账户。</p>
 </section>
-<section id="deskTurtlePane" aria-label="模拟策略工作台" data-template="/turtle.html?v=position1" hidden></section>
+<section id="deskTurtlePane" aria-label="模拟策略工作台" data-template="/turtle.html?v=health1" hidden></section>
 <section id="page-trading" aria-label="交易总览" hidden>
 <div class="workspace-status"><div class="trade-badges"><span id="deskPositionBadge" class="position-badge" aria-live="polite">持仓待同步</span><span id="deskMode" class="trade-badge">—</span><span id="deskRun" class="trade-badge">—</span><span id="deskMarket" class="trade-badge">等待行情</span></div><small id="deskUpdated">等待同步</small></div>
+<p id="deskDataNotice" class="valuation-notice" role="status" hidden></p>
 <div class="status-grid desk-metrics">
   <article class="metric"><span>账户权益</span><strong id="deskEquity">—</strong><small>包含浮动净盈亏</small></article>
   <article class="metric"><span>浮动净盈亏</span><strong id="deskFloating">—</strong><small>预计扣除平仓成本</small></article>
@@ -81,6 +82,7 @@
   <div class="desk-table-wrap"><table class="desk-table"><thead><tr><th>时间</th><th>动作</th><th>成交价</th><th>成交数量</th><th>成交金额</th></tr></thead><tbody id="deskFills"></tbody></table></div>
 </details>
 </section>
+<details id="deskOverview" class="panel strategy-overview" hidden><summary>所有策略运行概览 · 查看持仓和未开仓原因</summary><div class="desk-table-wrap"><table class="desk-table"><thead><tr><th>账户 / 策略</th><th>运行状态</th><th>持仓 / 活动委托</th><th>已结算 / 24H 新委托</th><th>最近检查</th><th>当前原因</th></tr></thead><tbody id="deskOverviewRows"></tbody></table></div></details>
 <dialog id="page-history" class="desk-dialog desk-history-dialog history-panel" aria-labelledby="deskHistoryTitle">
   <div class="desk-dialog-head"><div><h2 id="deskHistoryTitle">盈亏历史</h2><p id="deskHistoryAccount">当前账户 · 已结算交易</p></div><button type="button" class="icon-button" data-dismiss="history">关闭</button></div>
   <div class="history-tools"><div><small>累计已实现净盈亏</small><strong id="deskHistoryNet">—</strong></div><button id="deskExport" class="icon-button" type="button" disabled>导出本页</button></div>
@@ -170,8 +172,8 @@
 <script src="/quant/dialogs.js?v=1"></script>
 <script src="/quant/account-batch.js?v=3"></script>
 <script src="/quant/trade-labels.js?v=1"></script>
-<script src="/turtle/desk.js?v=position1"></script>
-<script src="/quant/desk.js?v=all-live2"></script>
+<script src="/turtle/desk.js?v=health1"></script>
+<script src="/quant/desk.js?v=health1"></script>
 <script src="/hypothesis/connections.js?v=all-live2"></script>
 <script src="/quant/production.js?v=onepage1"></script>
 </body>

@@ -201,15 +201,22 @@ test("五种工作台策略保存杠杆按具体交易所档位核验，保留�
   assert.equal((await snapshot()).configHash,saved.configHash);
  }
 });
+test("Workbench background GET returns immediately during a hung native read without fabricating balances",async t=>{
+ const f=setup(t);vm.runInContext('Object.assign(config.accounts[0],{tradeMode:"live",simulationEnabled:false});classicLive.inspect=()=>new Promise(()=>{});',f.ctx);
+ const at=Date.now(),result=await f.call('/api/v4/desk?refresh=background&id=legacy');
+ assert.equal(result.code,200);assert.equal(result.data.snapshot.equity,null);
+ assert.equal(result.data.snapshot.updatedAt,null);assert.ok(Date.now()-at<1000);
+});
+
 test("经典后台在真实 tick 入口执行模拟首仓和止盈，暂停及重启保留账本", async t => {
  const f=setup(t), route="/api/v4/desk", settings={side:"long",leverage:1,baseAmount:100,addAmount:100,maxAdds:1,addTrigger:.01,takeProfit:.01};
  fs.writeFileSync(path.join(f.directory,"profit_history.json"),"{}");
  assert.equal((await f.call(route,undefined,false)).code,401);
  assert.equal((await f.call(route+"/settings",{id:"legacy",settings})).code,200);
  assert.equal((await f.call(route)).data.selected.running,false);
- vm.runInContext('getMarketPrice=async()=>100',f.ctx); // Startup now validates a quote before granting execution.
+ vm.runInContext('getFreshMarketPrice=async()=>100',f.ctx); // Classic uses its configured native venue.
  assert.equal((await f.call(route+"/control",{id:"legacy",action:"start"})).code,200);
- await vm.runInContext('getMarketPrice=async()=>100;tickAccount(config.accounts[0])',f.ctx);
+ await vm.runInContext('getFreshMarketPrice=async()=>100;tickAccount(config.accounts[0])',f.ctx);
  const open=(await f.call(route)).data.snapshot;
  assert.equal(open.position.qty,1);assert.ok(open.position.takeProfit>100);
  assert.equal((await f.call('/api/manual-order',{reduceOnly:true,confirm:true,size:1})).code,409);
@@ -218,9 +225,9 @@ test("经典后台在真实 tick 入口执行模拟首仓和止盈，暂停及�
  const stored=require("../terminal/classic-paper").create(f.directory);
  assert.equal(stored.get("legacy").position.qty,1);
  await f.call("/api/stop",{});
- await vm.runInContext('getMarketPrice=async()=>98;tickAccount(config.accounts[0])',f.ctx);
+ await vm.runInContext('getFreshMarketPrice=async()=>98;tickAccount(config.accounts[0])',f.ctx);
  assert.equal((await f.call(route)).data.snapshot.position.adds,0);
- await vm.runInContext('getMarketPrice=async()=>103;tickAccount(config.accounts[0])',f.ctx);
+ await vm.runInContext('getFreshMarketPrice=async()=>103;tickAccount(config.accounts[0])',f.ctx);
  const closed=(await f.call(route)).data.snapshot;
  assert.equal(closed.position,null);assert.equal(closed.running,false);assert.ok(closed.realized>0);
  const history=(await f.call(route+"/history")).data;

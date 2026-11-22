@@ -17,7 +17,7 @@ function start(port = 0) {
  const makeAccounts = () => Array.from({length: count}, (_, i) => ({
   id: "sample-" + i, name: i === 0 ? "经典模拟 · ETH" : i === 1 ? "超长账户名称测试".repeat(9) : "模拟账户 " + (i + 1),
   symbol: i % 2 ? "BTC" : "ETH", quoteAsset: "USDT", platform: "binance", paper: true, eligible: !(i===0 && scenario==="readonly"),
-  ready: i === 0 && scenario!=="readonly", running: i === 0 && !scenario, hasPosition: i === 0 && !scenario, strategy: i === 0 && scenario==="readonly"?"归档账户":i === 0 ? "经典补仓" : "未绑定",
+  ready: i === 0 && scenario!=="readonly", running: i === 0 && (!scenario||scenario==="stale"), hasPosition: i === 0 && (!scenario||scenario==="stale"), strategy: i === 0 && scenario==="readonly"?"归档账户":i === 0 ? "经典补仓" : "未绑定",
   strategyType:i===0&&scenario==="readonly"?"trend_only_v3":"classic",
   ...(i===0&&scenario==="classic-live"?{name:"Hotcoin 实盘样本",platform:"hotcoin",paper:false,
    strategyType:"connection_only",strategy:"经典补仓 · 实盘",liveStrategy:true,ready:false}:{}),
@@ -161,7 +161,11 @@ function start(port = 0) {
      position:p,positions:[p],updatedAt:Date.now(),market:"原生账户已同步",notice:"真实账户连接，未自动启动策略"});}
    if(!a.paper&&server.nativeSnapshotMode==="dual")Object.assign(snapshot,{position:null,positions:[snapshot.position,{...snapshot.position,side:"short"}]});
    if(!a.paper&&server.nativeSnapshotMode==="unavailable")Object.assign(snapshot,{position:null,positions:[],updatedAt:null,equity:null,mark:null,market:"原生账户待核验"});
-   return json(200,{ok:true,selected:a,accounts:accounts.map(account=>account.strategyType==="turtle_4h_v1"?{...account,running:false}:account),snapshot,defaultSettings:cfg});
+   if(scenario==="stale")Object.assign(snapshot,{equity:null,floating:null,available:null,margin:null,mark:null,fresh:false,market:"等待最新行情",updatedAt:Date.now()-7200000,
+    lastValuation:{equity:10140.35,floating:-12.45,available:9889.35,margin:251,mark:2500.46,at:Date.now()-7200000}});
+   const overview=scenario==="stale"?[{id:a.id,name:a.name,strategy:"classic",running:true,position:true,tradeCount:12,activeOrders:0,submitted24h:3,lastCheckAt:Date.now()-7200000,reason:"原生行情过期，等待恢复"},
+    {id:"sample-1",name:"反转策略",strategy:"reversal_4h_v1",running:true,position:false,tradeCount:0,activeOrders:0,submitted24h:0,lastCheckAt:Date.now(),reason:"趋势过强，等待反转条件"}]:undefined;
+   return json(200,{ok:true,selected:a,accounts:accounts.map(account=>account.strategyType==="turtle_4h_v1"?{...account,running:false}:account),snapshot,defaultSettings:cfg,overview});
   }
   if (url.pathname === "/api/v4/desk/history") return json(200,{ok:true,total:1,items:[{time:Date.now(),side:"long",entryPrice:2480,exitPrice:2510,netPnl:10.2,tradingFee:.4,reason:"策略止盈"}]});
   const file = url.pathname === "/" ? "index.html" : url.pathname.slice(1);

@@ -56,8 +56,9 @@
   if(page==="history"){state.offset=0;loadTrades();}
   if(newAccount)$(live?"newLiveConnection":"newConnection").click();
  }
- async function api(route, body) {
+ async function api(route, body,signal) {
   const result = await fetch(route, {credentials: "same-origin", cache: "no-store",
+   ...(!body?{signal:signal?AbortSignal.any([signal,AbortSignal.timeout(8000)]):AbortSignal.timeout(8000)}:{}),
    ...(body ? {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)} : {})});
   if (result.status === 401) throw Error("登录已过期，请刷新页面后重新登录。");
   const data = await result.json();
@@ -71,7 +72,7 @@
  }
  function renderPlan(account, snapshot) {
   const p = snapshot.position, plan = snapshot.plan, c = snapshot.settings;
-  const price = snapshot.mark ?? p?.price;
+  const price = snapshot.mark ?? snapshot.lastValuation?.mark ?? p?.price;
   const amount = value => value == null ? "—" : format(value) + " " + account.quoteAsset;
   $("deskPrice").textContent = format(price, 6);
   $("deskPriceLabel").textContent = state.offline || !(snapshot.mark > 0) && price > 0 ? "上次价格" : "最新价格";
@@ -108,6 +109,11 @@
   $("deskTargetPrice").textContent = format(plan?.exit.price, 6);
   $("deskTargetPrice").dataset.tone = !state.offline && plan?.exit.price > 0 ? "target" : "";
   $("deskExitStatus").textContent = plan?.exit.status || "暂无计划";
+  if(snapshot.unmanagedPosition){
+   $("deskOpenStatus").textContent="现有仓位未纳入本策略";
+   $("deskAddPrice").textContent="未纳入策略";$("deskAddStatus").textContent="当前仓位不使用本策略补仓计划";
+   $("deskTargetPrice").textContent="未纳入策略";$("deskExitStatus").textContent="请在交易所管理该仓位";
+  }
   const exitMove = !state.offline && snapshot.mark > 0 && plan?.exit.price > 0 ? (plan.exit.price / snapshot.mark - 1) * 100 : null;
   $("deskTargetDistance").textContent = exitMove === null || !["long","short"].includes(p?.side) ? "—"
     : (p.side === "long" ? exitMove <= 0 : exitMove >= 0) ? "报价已达目标"
@@ -438,6 +444,7 @@
    return;
   }
   const a = data.selected, s = data.snapshot, p = s.position, unit = a.quoteAsset;
+  renderOverview(data.overview);
   if(liveChoiceAccount!==a.id){
    liveChoiceAccount=a.id;liveChoice=s.strategy||"classic";liveFieldsVersion="";
   }
@@ -469,15 +476,22 @@
   const market=$("deskMarket");
   trade.badge(market,market.textContent,state.offline||a.error?"risk":s.native?s.updatedAt?"ok":"warning":s.mark>0?"ok":"warning");
   $("deskStrategy").textContent = a.strategy;
-  money("deskEquity", s.equity, unit);
-  money("deskFloating", s.floating, unit, true);
+  const old=!s.native&&!(s.mark>0)?s.lastValuation:null;
+  const noQuote=!s.native&&!(s.mark>0),cashOnly=noQuote&&!old&&s.balance!=null;
+  money("deskEquity", s.equity??old?.equity??(cashOnly?s.balance:null), unit);
+  money("deskFloating", s.floating??old?.floating, unit, true);
   money("deskRealized", s.realized, unit, true);
   $("deskRealized").nextElementSibling.textContent=a.liveStrategy?"本策略已平仓损益，扣交易费，未计资金费":"已结算交易";
-  money("deskAvailable", s.available, unit);
-  $("deskEquity").previousElementSibling.textContent=s.valuationBasis==="native_balance"?"交易所账户余额":s.valuationBasis==="native_equity"?"交易所账户权益":"账户权益";
+  money("deskAvailable", s.available??old?.available, unit);
+  $("deskEquity").previousElementSibling.textContent=old?"账户权益 · 上次估值":cashOnly?"已结算余额":s.valuationBasis==="native_balance"?"交易所账户余额":s.valuationBasis==="native_equity"?"交易所账户权益":"账户权益";
   $("deskFloating").previousElementSibling.textContent=s.floatingBasis==="native_unrealized"?"交易所未实现盈亏":"浮动净盈亏";
   $("deskFloating").nextElementSibling.textContent=s.floatingBasis==="native_unrealized"?"原生口径，未扣预计退出成本":"预计扣除平仓成本";
-  $("deskMargin").textContent = "占用保证金 " + format(s.margin);
+  if(old)$("deskFloating").previousElementSibling.textContent="浮动净盈亏 · 上次估值";
+  $("deskMargin").textContent = "占用保证金 " + format(s.margin??old?.margin);
+  const notice=$("deskDataNotice");notice.hidden=!noQuote;
+  notice.textContent=old?"原生行情已过期。以下价格、权益和浮盈亏为 "+time(old.at)+" 的上次估值；持仓与已结算记录仍保留，等待新鲜报价后更新。":
+   "正在等待原生行情。已结算余额与持仓记录仍可查看；当前权益、浮盈亏和可用资金尚不能估值。";
+  if(noQuote&&!old&&p){$("deskFloating").textContent="等待报价";$("deskAvailable").textContent="等待估值";}
   renderPlan(a, s);
   if(a.liveStrategy&&s.strategy&&s.strategy!=="classic"){
    document.querySelector(".price-cards").hidden=false;
@@ -571,10 +585,17 @@
  $("liveStrategySelect").onchange=()=>{
   liveChoice=$("liveStrategySelect").value;liveFieldsVersion="";state.dirty=true;render();
  };
- async function load() {
-  const ticket = ++state.request;
+ let loadFlight,loadId,loadTicket,readAbort;
+ function load(){
+  if(loadFlight&&loadId===state.id&&loadTicket===state.request)return loadFlight;
+  readAbort?.abort();readAbort=new AbortController();
+  const ticket=++state.request;loadTicket=ticket;loadId=state.id;
+  const flight=loadCurrent(ticket,readAbort.signal).finally(()=>{if(loadFlight===flight)loadFlight=null;});
+  loadFlight=flight;return flight;
+ }
+ async function loadCurrent(ticket,signal) {
   try {
-   const get = id => api("/api/v4/desk" + (id ? "?id=" + encodeURIComponent(id) : ""));
+   const get = id => api("/api/v4/desk?refresh=background" + (id ? "&id=" + encodeURIComponent(id) : ""),undefined,signal);
    let data = await get(state.id);
    if (ticket !== state.request) return;
    if(data.selected.liveStrategy&&!data.selected.archivedAt&&!state.mode)state.mode="classic";
@@ -608,6 +629,20 @@
    message(error.message);
    render();
   }
+ }
+ function renderOverview(rows){
+  const panel=$("deskOverview"),body=$("deskOverviewRows");
+  if(!panel||!rows?.length){if(panel)panel.hidden=true;return;}
+  panel.hidden=false;
+  const names={connection_only:"经典补仓",classic:"经典补仓",turtle_4h_v1:"海龟 4H",reversal_4h_v1:"找底摸顶 4H",funding_carry_v1:"资金费率对冲",pullback_15m_v1:"短线回踩",chart_swing_1h_v1:"图示波段 1H",smart_regime_v1:"旧账户连接"};
+  const nodes=rows.map(row=>{
+   const tr=node("tr"),account=node("td"),link=node("button",row.name,"text-button");
+   link.onclick=()=>selectAccount(row.id);account.append(link,node("small",names[row.strategy]||row.strategy));
+   const run=node("td"),tag=node("span");trade.badge(tag,row.running?"运行中":"已暂停",row.running?"ok":"neutral");run.append(tag);
+   const held=node("td",(row.position?"有持仓":"空仓")+" / "+(row.activeOrders??0)+" 笔"),counts=node("td",(row.tradeCount??0)+" 笔 / "+(row.submitted24h??"—")+" 笔");
+   counts.title="已结算交易数 / 最近 24 小时新提交委托数；— 表示账本没有独立委托流水";
+   tr.append(account,run,held,counts,node("td",time(row.lastCheckAt)),node("td",row.reason));return tr;
+  });body.replaceChildren(...nodes);
  }
  async function mutate(route, input, success) {
   if (state.busy || state.switching || state.offline) return false;

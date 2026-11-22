@@ -21,9 +21,9 @@ const fingerprint = account => createHash("sha256").update(JSON.stringify([
 const usableFee = Number.isFinite;
 const settingsHash = book => book ? createHash("sha256").update(JSON.stringify([book.strategy||"classic",book.settings])).digest("hex") : null;
 const equalQty=(a,b)=>Math.abs(a-b)<=Math.max(1,Math.abs(a),Math.abs(b))*1e-10;
-function create({directory, exchange, now = Date.now, conflict = () => false,permit}) {
+function create({directory, exchange, now = Date.now, conflict = () => false,permit,readTimeoutMs=12000}) {
   const file = path.join(directory, "classic_live_runtime.json");
-  const snapshots = new Map(), messages = new Map();
+  const snapshots = new Map(), messages = new Map(), inspections=new Map(), inspectedAt=new Map();
   let books = {}, corrupt = false;
   if (fs.existsSync(file)) {
     try {
@@ -75,7 +75,7 @@ function create({directory, exchange, now = Date.now, conflict = () => false,per
 
   async function refresh(account) {
     snapshots.delete(account.id);
-    const snapshot = await exchange.snapshot(account);
+    const snapshot = await require("./read-budget").within(()=>exchange.snapshot(account),readTimeoutMs,"交易所账户读取");
     snapshots.set(account.id, snapshot);
     return snapshot;
   }
@@ -191,7 +191,7 @@ function create({directory, exchange, now = Date.now, conflict = () => false,per
   async function settle(account, book, snapshot) {
     const pending = book.pending;
     if (!pending.exchangeId) throw Error("存在未知交易所委托，请在交易所核对");
-    const fill = await exchange.order(account, pending.exchangeId,pending);
+    const fill = await require("./read-budget").within(()=>exchange.order(account, pending.exchangeId,pending),readTimeoutMs,"交易所委托核对");
     const closing = pending.kind === "close";
     if (fill.side !== (closing ? "close_" : "open_") + pending.side ||
       !(Number.isFinite(fill.contracts)&&fill.contracts>=0) ||
@@ -306,8 +306,12 @@ function create({directory, exchange, now = Date.now, conflict = () => false,per
 
   async function inspect(account) {
     if (now() - (snapshots.get(account.id)?.at ?? 0) < 8000) return;
-    try {await refresh(account);}
-    catch (error) {messages.set(account.id,error.message);}
+    if(inspections.has(account.id))return inspections.get(account.id);
+    if(now()-(inspectedAt.get(account.id)??-Infinity)<3000)return;
+    inspectedAt.set(account.id,now());
+    const job=refresh(account).catch(error=>{messages.set(account.id,error.message);}).finally(()=>inspections.delete(account.id));
+    inspections.set(account.id,job);
+    return job;
   }
 
   function view(account, native = {}) {
@@ -321,7 +325,8 @@ function create({directory, exchange, now = Date.now, conflict = () => false,per
     const selected = positions.filter(p => p.symbol === account.symbol&&(!p.quoteAsset||p.quoteAsset===account.quoteAsset));
     const position = selected.length === 1 ? selected[0] : null;
     const mark = fresh ? (s.bid+s.ask)/2 : native.mark ?? null;
-    const plan = book && (book.strategy||"classic")==="classic" && !blocked ? Classic.tradePlan({...book,cost:{slippage:0,exitFee:0}}, mark, now()) : null;
+    const unmanagedPosition=!!positions.length&&!book?.position&&!pending;
+    const plan = book && (book.strategy||"classic")==="classic" && !blocked && !unmanagedPosition ? Classic.tradePlan({...book,cost:{slippage:0,exitFee:0}}, mark, now()) : null;
     if (plan) {
       if (plan.first.reference && !book.position) {
         plan.first.reference = fresh ? (book.settings.side === "long" ? s.ask : s.bid) : null;
@@ -334,14 +339,14 @@ function create({directory, exchange, now = Date.now, conflict = () => false,per
     return {...native, liveStrategy:true, native:true, plan, settings:book?.settings || null, position,positions,mark,
       strategy:book?.strategy||"classic",strategyLabel:Strategies.profile(book?.strategy||"classic").label,
       strategies:Strategies.catalog(),settingsHash:settingsHash(book),protection:book?.position?{stop:book.position.stop,target:book.position.target}:null,
-      managedPosition:!!book?.position, nativeLeverage:fresh?s.leverage:null,
+      managedPosition:!!book?.position,unmanagedPosition, nativeLeverage:fresh?s.leverage:null,
       maxLeverage:fresh?s.spec.maxLeverage:null,
       equity:fresh?s.balance:native.equity??null, available:fresh?s.available:native.available??null,
       floating:fresh?s.unrealizedPnl:native.floating??null, valuationBasis:"native_equity",floatingBasis:"native_unrealized",
       updatedAt:fresh?s.at:native.updatedAt??null, realized, running:!!book?.running,
       blocked:blocked||!!pending&&!pending.exchangeId, pendingOrder:pending?{known:!!pending.exchangeId,kind:pending.kind}:null,
       margin:position?.margin??null, market:fresh||native.updatedAt?"原生账户已同步":"原生账户待核验",
-      notice:blocked?"实盘账本待核对":messages.get(account.id)||book?.lastAction||"选择并保存实盘策略参数后即可核对启动",
+      notice:blocked?"实盘账本待核对":unmanagedPosition?"交易所现有持仓未纳入本策略，本策略不会自动接管；请在交易所管理该仓位":messages.get(account.id)||book?.lastAction||"选择并保存实盘策略参数后即可核对启动",
       lastAction:book?.lastAction || "实盘策略尚未启动"};
   }
 

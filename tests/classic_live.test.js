@@ -287,3 +287,27 @@ test("A persisted acknowledged Hotcoin entry restores both add and target prices
  assert.equal(restored.get(x.account.id).position.qty,.05);
  assert.equal(x.intents.length,1);
 });
+
+test("A timed-out order read preserves its acknowledgement, rejects a late fill and never resends the real order",async t=>{
+ const x=fixture(t);x.live.configure(x.account,{leverage:2});await x.live.start(x.account);await x.live.tick(x.account);
+ x.market.positions=[{market:"ETHUSDT",id:"147",symbol:"ETH",side:"long",qty:10,entry:1000,leverage:2}];
+ let release;x.exchange.order=()=>new Promise(r=>release=r);
+ const restored=Live.create({directory:x.directory,exchange:x.exchange,now:x.clock,readTimeoutMs:10});
+ await assert.rejects(restored.tick(x.account),/超时/);
+ assert.equal(restored.get(x.account.id).pending.exchangeId,"101");assert.equal(restored.get(x.account.id).position,null);
+ const fill={side:"open_long",status:2,contracts:10,price:1000,fee:.06};release(fill);await new Promise(r=>setImmediate(r));
+ assert.equal(restored.get(x.account.id).position,null);assert.equal(x.intents.length,1);
+ x.exchange.order=async()=>fill;await restored.tick(x.account);
+ assert.equal(restored.get(x.account.id).pending,null);assert.equal(restored.get(x.account.id).position.contracts,10);
+ assert.equal(x.intents.length,1);
+});
+
+test("Restart and read-only inspection never adopt, add to, or close a paused account's external native position",async t=>{
+ const x=fixture(t);x.live.configure(x.account,{leverage:2});
+ x.market.positions=[{market:"ETHUSDT",id:"external",symbol:"ETH",side:"long",qty:21,entry:1663.5,leverage:150}];
+ const restored=x.make();await restored.tick(x.account);await restored.inspect(x.account);
+ const view=restored.view(x.account);
+ assert.equal(view.running,false);assert.equal(view.managedPosition,false);assert.equal(view.unmanagedPosition,true);
+ assert.equal(view.position.qty,21);assert.equal(view.plan,null);assert.equal(x.intents.length,0);
+ assert.equal(restored.get(x.account.id).position,null);assert.equal(restored.get(x.account.id).pending,null);
+});

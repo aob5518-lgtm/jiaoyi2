@@ -345,6 +345,13 @@ async function check({browser=process.env.CHROME_PATH||"C:/Program Files/Google/
     if(server.controls.length!==2)throw Error("Switching or saving a Live strategy started trading");
     results.push({width,height,scenario:"live-"+mode+"-own-parameters",...await fit()});
    }
+   await call("Page.navigate",{url:"http://127.0.0.1:"+port+"/?scenario=stale"});
+   await until("document.querySelector('#deskEquity').textContent.includes('10,140.35') && !document.querySelector('#deskDataNotice').hidden");
+   if(!await evaluate("document.querySelector('#deskEquity').previousElementSibling.textContent.includes('上次估值') && document.querySelector('#deskPriceLabel').textContent==='上次价格' && document.querySelector('#holdingEntry').textContent==='2,562.31' && document.querySelector('#deskAddPrice').textContent==='2,470.15'"))throw Error("Stale market must retain explicitly historical valuations and actual position targets");
+   await click("#deskOverview summary");
+   if(!await evaluate("document.querySelectorAll('#deskOverviewRows tr').length===2 && document.querySelector('#deskOverviewRows').textContent.includes('趋势过强')"))throw Error("Strategy overview must expose separate order counts and no-entry reasons");
+   await fit();await screenshot(width+"x"+height+"-stale-valuation");
+   results.push({width,height,scenario:"stale-valuation-and-strategy-overview",...await fit()});
   }
   fs.writeFileSync(path.join(directory,"results.json"),JSON.stringify(results,null,2));return results;
  }finally{if(ws)ws.close();child.kill();await new Promise(r=>server.close(r));}

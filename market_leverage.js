@@ -64,9 +64,7 @@ function assertAllowed(value,spec,notional) {
  if (error) throw Error(error);
 }
 async function request(url, options) {
- const r=await fetch(url,{...options,signal:AbortSignal.timeout(5000)});
- if (!r.ok) throw Error(noSpec);
- return r.json();
+ return require("./terminal/read-budget").json(url,options,5000,fetch,"交易所杠杆档位读取");
 }
 function create(get=request, now=Date.now) {
  const cache=new Map(), inFlight=new Map(), failures=new Map();
@@ -84,7 +82,7 @@ function create(get=request, now=Date.now) {
   if (saved&&now()-saved.time<ttl) return parse(saved.payload,symbol,saved.time);
   if (now()<(failures.get(platform)||0)) throw Error(noSpec);
   if (!inFlight.has(platform)) {
-   const pending=Promise.resolve().then(()=>get(url,options)).then(payload=>{
+   const pending=require("./terminal/read-budget").within(()=>get(url,options),5500,noSpec).then(payload=>{
     const record={payload,time:now()};
     if(!usable(payload))throw Error(noSpec);
     cache.set(platform,record);

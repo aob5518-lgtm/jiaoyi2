@@ -1,6 +1,6 @@
 "use strict";
 const C=require("./config"),BASE="https://fapi.binance.com";
-async function json(url){let r;try{r=await fetch(url,{signal:AbortSignal.timeout(12000)});}catch(e){throw Error("BINANCE_PUBLIC_UNAVAILABLE："+(e.cause?.code||e.name||"连接失败"));}if(!r.ok)throw Error("BINANCE_PUBLIC_HTTP_"+r.status);return r.json();}
+async function json(url){try{return await require("../../terminal/read-budget").json(url,{},10000,fetch,"Binance 原生行情");}catch(e){throw Error("BINANCE_PUBLIC_UNAVAILABLE："+(e.cause?.code||e.message||"连接失败"));}}
 function create(request=json,clock=Date.now,profile=C){let specs,checked=0;const caches=new Map();
  const bar=profile.BAR,interval=profile.interval||"4h";
  return {async load(a,c,since) {

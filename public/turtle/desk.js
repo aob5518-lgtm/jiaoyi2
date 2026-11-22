@@ -3,6 +3,8 @@
  function mount(root, {accountId, embedded=false, mode="turtle", onCreated, onState}={}){
  const $=id=>root.getElementById(id),node=(tag,text,cls)=>{const e=document.createElement(tag);e.textContent=text??"";if(cls)e.className=cls;return e;};
  const trade=window.JustTradeLabels;
+ const valuationNote=node("p","","valuation-notice");valuationNote.hidden=true;
+ $("updated").after(valuationNote);
  const reversal=mode==="reversal",carry=mode==="carry",pullback=mode==="pullback",swing=mode==="swing",form=$("config-form");
  const labels={riskPerTrade:"单笔计划风险",leverage:"模拟杠杆",direction:"方向",entryBars:"入场通道",exitBars:"退出通道",atrPeriod:"ATR 周期",stopAtr:"初始止损倍数",
   bandBars:"布林带周期",bandWidth:"布林带宽度",maxAdx:"ADX 上限",minNetR:"最低净收益风险比",maxHoldBars:"最长持仓根数",
@@ -224,8 +226,12 @@
   const marketText={fresh:"原生行情新鲜",unchecked:"等待原生行情",stale:"原生报价过期",unavailable:"原生行情不可用"};
   trade.badge($("market"),state.online?marketText[s.market?.state]||"等待原生行情":"页面连接中断",!state.online?"risk":s.fresh?"ok":"warning");
   $("updated").textContent=s.market?.quoteTime?`${s.fresh?"报价":"上次报价"} ${time(s.market.quoteTime)} · 北京时间`:"尚无原生报价";
-  $("equity").textContent=amount(s.equity);money("floating",s.floating);money("realized",s.realized);$("risk").textContent=amount(s.balance*(carry?s.config.allocationPct:s.config.riskPerTrade));
-  $("price").textContent=fmt(s.price,6);$("decision").textContent=s.decision.reason;$("decision-code").textContent=codes[s.decision.code]||s.decision.code;
+  const old=!s.fresh?s.lastValuation:null;
+  $("equity").textContent=amount(s.equity??old?.equity??(!s.position?s.balance:null));money("floating",s.floating??old?.floating);money("realized",s.realized);$("risk").textContent=amount(s.balance*(carry?s.config.allocationPct:s.config.riskPerTrade));
+  $("equity").previousElementSibling.textContent=old?"账户权益 · 上次估值":"账户净权益";
+  valuationNote.hidden=s.fresh;
+  valuationNote.textContent=old?"行情已过期。价格、权益和浮盈亏为 "+time(old.at)+" 的上次估值；当前持仓继续保留，等待原生行情恢复。":"等待原生行情，持仓、已结算余额与历史仍保留。";
+  $("price").textContent=fmt(s.price??old?.mark,6);$("decision").textContent=s.decision.reason;$("decision-code").textContent=codes[s.decision.code]||s.decision.code;
   if(reversal)$("reversal-indicators").textContent=s.fresh&&s.analysis?.closedAt?"已收盘 4H · RSI "+fmt(s.analysis.rsi)+" · ADX "+fmt(s.analysis.adx):"";
   const next=s.nextEntry;
   $("upper").textContent=next?.direction==="short"?"方向关闭":fmt(reversal?next?.lower:next?.upper,6);

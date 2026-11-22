@@ -1,5 +1,6 @@
 "use strict";
 const fs=require("fs"),path=require("path"),Turtle=require("./config"),S=require("./signal"),B=require("./book"),P=require("./provider");
+const ReadBudget=require("../../terminal/read-budget");
 function create(d){
  const C=d.profile||Turtle,analyze=d.analyze||S.analyze,configKey=C.configKey||"turtleConfig";
  const file=path.join(d.directory,C.ledgerName||"turtle_4h_paper.json"),provider=d.provider||P.create(undefined,undefined,C),now=d.now||Date.now;let books={},failure="";const locks=new Set(),markets=new Map(),marketErrors=new Map();
@@ -22,8 +23,8 @@ function create(d){
   const b=get(a),c=b?.position?.config||b?.pending?.meta.config||C.normalize(a[configKey]);
   try {
    const since=b?.position?.fundingThrough||now()-24*3600000;
-   const [snapshot,leverageSpec]=await Promise.all([provider.load(a,c,since),
-    c.leverage>1&&d.leverageRules?d.leverageRules(a):undefined]);
+   const [snapshot,leverageSpec]=await ReadBudget.within(()=>Promise.all([provider.load(a,c,since),
+    c.leverage>1&&d.leverageRules?d.leverageRules(a):undefined]),d.readTimeoutMs||12000,"策略行情读取");
    const data={...snapshot,leverageSpec},evaluatedAt=now();
    // Evaluate after network completion, against the exchange timestamp.
    P.validate(data,a,evaluatedAt);
@@ -42,6 +43,7 @@ function create(d){
    if(!get(a))return;
    const r=await refresh(a),b=get(a),c=b.position?.config||b.pending?.meta.config||C.normalize(a[configKey]);
    let next=B.advance(b,{time:r.evaluatedAt,data:r.data,analysis:r.analysis,marketOK:!["WARMUP","CANDLE_GAP","CANDLE_STALE"].includes(r.analysis.code),manual,account:a,blocker:st.riskLock?"账户风险锁定":st.pendingOrder||st.placingOrder?"外部存在未确认订单":null,permit:(risk,side)=>d.permit?d.permit(a,risk,side):{allowed:false,reason:"组合风险未接入"}},c,C);
+   next.audit=require("../../terminal/strategy-audit").observe(b.audit,r.analysis,r.evaluatedAt);
    next.lastAnalysis=r.analysis;next.updatedAt=r.evaluatedAt;next.activeError="";commit(a,next);st.activeError="";st.lastAction=next.decision.reason;st.running=next.running;st.positionQty=next.position?.qty||0;st.currentPrice=(r.data.quote.bid+r.data.quote.ask)/2;
   }catch(e){st.activeError=st.lastError=e.message;st.lastErrorAt=now();throw e;}finally{locks.delete(a.id);}
  }
@@ -99,8 +101,11 @@ function create(d){
   const locked=p?.config||b?.pending?.meta.config,activeConfig=locked?C.normalize(locked):null;
   const hash=C.hash(c),preview=fresh&&(r.configHash===hash?r.analysis:analyze(r.data.candles,c,time));
   const nextEntry=preview?.next?.closesAt>time?{...preview.next,direction:c.direction}:null;
+  const oldPrice=r?(r.data.quote.bid+r.data.quote.ask)/2:null;
+  const oldFloating=p&&r?B.net(p,(p.side==="short"?r.data.quote.ask:r.data.quote.bid)*(1+(p.side==="long"?-1:1)*p.cost.estimatedExitSlippage)):p?null:0;
   const decision=m.reason&&m.state!=="unchecked"?{code:"MARKET_UNAVAILABLE",reason:m.reason}:st.activeError?{code:"RUNTIME_ERROR",reason:st.activeError}:b?.decision||{code:"MONITOR_STOPPED",reason:"保存参数后检查并启动"};
   return {id:a.id,name:a.name,symbol:a.symbol,platform:a.platform,quoteAsset:"USDT",strategyType:C.ID,mode:"Paper",allowLive:false,realOrderPermission:false,revision:C.REVISION,config:c,configHash:hash,activeConfig,nextCycleOnly:!!activeConfig,configDiffers:!!activeConfig&&C.hash(activeConfig)!==hash,running:!!b?.running,price,fresh,
+   lastValuation:r?{mark:oldPrice,at:r.data.quote.time,equity:oldFloating===null?null:(b?.balance??a.simulationBalance)+oldFloating,floating:oldFloating}:null,
    market:{state:m.state,reason:m.reason,quoteTime:r?.data.quote.time??null},nextEntry,updatedAt:r?.evaluatedAt||null,analysis:r?.analysis||b?.lastAnalysis||null,preflight:preflight(a,st),decision,
    position:p||null,pending:b?.pending||null,balance:b?.balance??a.simulationBalance,equity:floating===null?null:(b?.balance??a.simulationBalance)+floating,floating,realized:b?.realized??0,history:b?.trades.slice(-50).reverse()||[],orders:b?.orders.slice(-20).reverse()||[],riskLock:!!b?.riskLock||!!st.riskLock};
  }

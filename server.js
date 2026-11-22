@@ -3,6 +3,7 @@ const fs = require("fs");
 const path = require("path");
 const url = require("url");
 const crypto = require("crypto");
+const ReadBudget = require("./terminal/read-budget");
 const classicOnly = process.env.JUST_AGENT_CLASSIC_ONLY === "1" || fs.existsSync(path.join(__dirname, ".classic-only"));
 const ClassicOnly = require("./terminal/classic-only");
 const Turtle = require("./strategy/turtle_4h/config");
@@ -227,24 +228,9 @@ async function fetchJsonWithRetry(url, options = {}, label = "外部请求", ret
   let lastErr = null;
 
   for (let i = 0; i <= retries; i++) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-
     try {
-      const res = await fetch(url, {
-        ...options,
-        signal: controller.signal
-      });
-
-      clearTimeout(timer);
-
-      if (!res.ok) {
-        throw new Error(`${label} HTTP ${res.status}`);
-      }
-
-      return await res.json();
+      return await ReadBudget.json(url, options, timeoutMs, fetch, label);
     } catch (e) {
-      clearTimeout(timer);
 
       const baseMsg =
         e?.name === "AbortError"
@@ -3531,7 +3517,9 @@ async function tickAccount(acc) {
     if(activeStrategyType===ChartSwing.ID){await chartSwingPaper.tick(acc,st);return;}
     const classicBook = classicPaper.get(acc.id);
     if (classicBook) {
-      const [price,spec] = await Promise.all([getMarketPrice(acc),classicBook.running&&classicBook.settings.leverage>1?leverageRules(acc):undefined]);
+      // Current classic accounts use their configured venue, never another market
+      // or an expired fallback marked with a new timestamp.
+      const [price,spec] = await Promise.all([getFreshMarketPrice(acc),classicBook.running&&classicBook.settings.leverage>1?leverageRules(acc):undefined]);
       classicPaper.mark(getAccountById(acc.id),price,Date.now(),false,spec);
       return;
     }
@@ -4346,12 +4334,12 @@ async function tickAccount(acc) {
   }
 }
 
-let schedulerRunning = false;
+const accountScheduler = require("./terminal/scheduler").create({limit:getSchedulerConcurrency(config),worker:async acc=>{
+  await tickAccount(acc);
+  if(stateMap[acc.id]?.activeError)throw Error(stateMap[acc.id].activeError);
+}});
 
-setInterval(async () => {
-  if (schedulerRunning) return;
-  schedulerRunning = true;
-
+setInterval(() => {
   try {
     ensureAccountStates();
 
@@ -4377,13 +4365,18 @@ setInterval(async () => {
       }
     }
 
-    const concurrency = getSchedulerConcurrency(config);
-
-    await runWithConcurrency(dueAccounts, concurrency, async (acc) => {
-      await tickAccount(acc);
-    });
-  } finally {
-    schedulerRunning = false;
+    for(const acc of dueAccounts){
+      const modern=classicLive.get(acc.id)||classicPaper.get(acc.id)||isIndependentPaper(getStrategyType(acc));
+      const st=stateMap[acc.id];
+      // Archived, stopped Paper accounts with no known work need no recurring
+      // market traffic. Live synchronization and all known protection stay scheduled.
+      if(!modern&&acc.archivedAt&&isSimulationAccount(acc)&&!st.running&&!Number(st.positionQty)&&
+        !st.pendingOrder&&!st.placingOrder&&!st.smartExitPending&&
+        !(isTrendOnly(acc)&&trendRuntime.busy(acc))&&!(isCompound(acc)&&compoundRuntime.busy(acc)))continue;
+      accountScheduler.enqueue(acc,modern?"active":"legacy");
+    }
+  } catch(error) {
+    console.error("账户调度失败:",error.message);
   }
 }, 1000);
 
@@ -5069,9 +5062,11 @@ const server = http.createServer((req, res) => {
     if (!isAuthenticated(req)) return jsonRes(res, 401, {ok: false, error: "请先登录"});
     return require("./terminal/desk").handle(req, res, parsed, {
       classicPaper, classicLive, getAccountById, getCurrentAccount, accounts: () => config.accounts, state: id => stateMap[id],
+      schedulerStatus:id=>accountScheduler.status(id),independentView:a=>independentPaperEngine(a)?.view(a,stateMap[a.id]),
+      overview:()=>require("./terminal/strategy-audit").overview({accounts:config.accounts,classicPaper,classicLive,independentEngine:independentPaperEngine,state:id=>stateMap[id],scheduler:accountScheduler}),
       json: jsonRes, verifyLegacyFlat: verifyDeskLegacyFlat, readOnlyStatus: deskReadOnlyStatus,readNative:readNativeConnection,
       legacyHistory: account => isCompound(account) ? compoundRuntime.get(account).history.filter(row => row.filledQty > 0) : stateMap[account.id]?.profitHistory,
-      price: getMarketPrice, lock: acquireAccountTradeLock, unlock: releaseAccountTradeLock, leverageRules
+      price: getFreshMarketPrice, lock: acquireAccountTradeLock, unlock: releaseAccountTradeLock, leverageRules
     });
   }
   if(pathname.startsWith("/api/v4/")){

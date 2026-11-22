@@ -24,8 +24,8 @@ function readBody(req) {
     req.on("error", reject);
   });
 }
-function accountRow(account, st, classic, live) {
-  const view = live || classic;
+function accountRow(account, st, classic, live, independent) {
+  const view = live || classic || independent;
   return {
     id: account.id, name: account.name, symbol: account.symbol, quoteAsset: account.quoteAsset,
     platform: account.platform, strategyType: account.strategyType, archivedAt:account.archivedAt||null, paper: account.tradeMode === "simulation" && account.simulationEnabled === true,
@@ -82,13 +82,15 @@ async function handle(req, res, parsed, d) {
       if (!["/api/v4/desk", "/api/v4/desk/preflight"].includes(route)) return send(404, {ok: false, error: "接口不存在"});
       st = d.state(account.id);
       if(route==="/api/v4/desk/preflight")return send(200,{ok:true,...await (live?live.preflight(account):preflight(account,st,d))});
-      if(live&&!account.archivedAt){await live.inspect(account);}
+      if(live&&!account.archivedAt){if(parsed.query.refresh==="background")void live.inspect(account);else await live.inspect(account);}
       else if(!(account.tradeMode==="simulation"&&account.simulationEnabled===true)&&d.readNative){try{await d.readNative(account);}catch{/* Return unavailable fields, not stale cached numbers. */}}
       const liveView = live?.view(account);
-      const snapshot = liveView || classic || d.readOnlyStatus(account, st);
-      const selected={...accountRow(account,st,classic,liveView),...(snapshot.native&&snapshot.updatedAt?{hasPosition:!!snapshot.positions?.length}:{})};
+      const independent=d.independentView?.(account);
+      const snapshot = liveView || classic || independent || d.readOnlyStatus(account, st);
+      const selected={...accountRow(account,st,classic,liveView,independent),...(snapshot.native&&snapshot.updatedAt?{hasPosition:!!snapshot.positions?.length}:{})};
       return send(200, {ok: true, selected,
-        accounts: d.accounts().map(a => a.id===account.id?selected:accountRow(a, d.state(a.id), d.classicPaper.view(a),d.classicLive?.view(a))),
+        accounts: d.accounts().map(a => a.id===account.id?selected:accountRow(a, d.state(a.id), d.classicPaper.view(a),d.classicLive?.view(a),d.independentView?.(a))),
+        overview:d.overview?.(), runtime:d.schedulerStatus?.(account.id),
         snapshot, defaultSettings: C.defaults, ledgerBlocked: live ? false : d.classicPaper.corrupt()});
     }
     if (req.method !== "POST" || !["/api/v4/desk/settings", "/api/v4/desk/control"].includes(route)) return send(405, {ok: false, error: "操作不支持"});

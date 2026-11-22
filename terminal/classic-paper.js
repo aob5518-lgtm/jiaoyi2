@@ -115,6 +115,7 @@ function create(directory) {
       const data = JSON.parse(fs.readFileSync(file, "utf8"));
       if (data.schema !== 1 || !data.books || typeof data.books !== "object" || Array.isArray(data.books) || !Object.values(data.books).every(validBook)) throw Error("Invalid book");
       books = data.books;
+      for(const [id,book] of Object.entries(books))if(book.lastQuote?.price>0&&Number.isFinite(book.lastQuote.at))quotes.set(id,book.lastQuote);
     } catch {corrupt = true;}
   }
   const get = id => Object.hasOwn(books, id) ? books[id] : null;
@@ -156,19 +157,22 @@ function create(directory) {
     assertMatch(account, book);
     if (!book) return;
     const result = step(book, price, now, manual, marketLeverage);
-    if (result.book !== book) commit(account.id, result.book);
+    if (result.book !== book || now-(book.lastQuote?.at||0)>=60000) commit(account.id, {...result.book,lastQuote:{price,at:now}});
     quotes.set(account.id, {price, at: now, notice: result.notice});
   }
   function view(account, now = Date.now()) {
     const book = get(account.id), q = quotes.get(account.id);
     if (!book) return null;
-    const fresh = q?.price > 0 && now - q.at <= Math.max(60000, Number(account.interval || 15000) * 3);
+    const fresh = q?.price > 0 && q.at<=now+2000 && now - q.at <= Math.max(60000, Number(account.interval || 15000) * 3);
     const t = targets(book, fresh ? q.price : null);
     const p = book.position;
     const blocked = corrupt || !eligible(account) || book.identity !== identity(account);
     const plan = tradePlan(book, fresh ? q.price : null, now);
+    const previous=q?.price>0?targets(book,q.price):null;
     return {
-      settings: book.settings, running: book.running, blocked, plan,
+      settings: book.settings, running: book.running, blocked, plan, fresh,
+      lastValuation:previous?{mark:q.price,at:q.at,equity:book.balance+previous.floating,floating:previous.floating,
+        available:book.balance+previous.floating-previous.margin,margin:previous.margin}:null,
       equity: t.floating === null ? null : book.balance + t.floating, balance: book.balance, realized: book.realized,
       floating: t.floating, available: t.floating === null ? null : book.balance + t.floating - t.margin,
       margin: t.margin, mark: fresh ? q.price : null, updatedAt: q?.at || null, market: fresh ? "行情正常" : "等待最新行情",
